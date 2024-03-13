@@ -3,10 +3,10 @@ import nodemailer from "nodemailer";
 // email setting
 const MAIL_SETTINGS = {
 	service: "gmail",
-	auth: {
-		user: process.env.MAIL_EMAIL,
-		pass: process.env.MAIL_PASSWORD,
-	},
+  auth: {
+    user: process.env.EMAIL,
+    pass: process.env.PASSWORD,
+  },
 };
 
 export async function sendVerificationEmail(email: string, otp: number) {

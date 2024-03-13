@@ -38,6 +38,7 @@ export const Register = async (
   try {
     const { email, password, role } = req.body;
     const id = uuidv4();
+    console.log(req.body)
 
     // Validate with joi
     const validatedInput = registerUserSchema.validate(req.body, option);
@@ -590,10 +591,12 @@ export const uploadImage = async (req: Request, res: Response) => {
     if (!req.file) {
       return res.status(500).json({ error: "no file uploaded" });
     }
+    console.log(req.file)
     const imageUpload = await cloudinary.uploader.upload(req.file.path);
-    res.status(200).json({ imageUrl: imageUpload.secure_url });
+    console.log(imageUpload)
+    return res.status(200).json({ imageUrl: imageUpload.secure_url });
   } catch (error) {
-    res.status(500).json({ error: "image upload failed" });
+    res.status(500).json({ error: "image upload failed..." });
   }
 };
 

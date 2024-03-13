@@ -23,7 +23,7 @@ export async function orderAuth(req: Request | any, res: Response, next: NextFun
 	if (!verified) {
 		return res.status(401).json({ error: "Invalid token. You cannot access this route" });
 	}
-	console.log(verified);
+	console.log("User...",verified);
 
 	const { id } = verified as { [key: string]: string };
 

@@ -16,7 +16,7 @@ router.get("/auction", artworksOnAuction);
 // Get all artworks by a particular artist
 router.get("/artist-artworks", artistAuth, getArtByArtist);
 
-// Get all artworks by a particular artist
-router.get("/artist-artworks", artistAuth, getArtByArtist);
+// // Get all artworks by a particular artist
+// router.get("/artist-artworks", artistAuth, getArtByArtist);
 router.delete("/delete-art/:id", artistAuth, deleteArt)
 export default router;

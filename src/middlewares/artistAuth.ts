@@ -5,7 +5,6 @@ import { ArtistInstance } from "../model/artistModel";
 const jwtsecret = process.env.JWT_SECRET as string;
 
 export async function artistAuth(req: Request | any, res: Response, next: NextFunction) {
-	console.log(req)
 	const authorization = req.headers.authorization;
 	
 	if (!authorization) {
@@ -16,7 +15,7 @@ export async function artistAuth(req: Request | any, res: Response, next: NextFu
 	if (!token) {
 		return res.status(401).json({ error: "Kindly login or sign up" });
 	}
-	console.log(token)
+	console.log("artistAuth",token)
 	let verified = jwt.verify(token, jwtsecret);
 
 	if (!verified) {

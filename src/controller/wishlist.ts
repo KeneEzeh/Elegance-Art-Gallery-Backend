@@ -95,6 +95,47 @@ export const upcomingAuctions = async (req: Request, res: Response, next: NextFu
 	}
 };
 
+export const endedAuctions = async (req: Request, res: Response, next: NextFunction) => {
+	try {
+		const endedAuct = await AuctionInstance.findAll({
+			where: { status: "Ended" },
+			include: [
+				{
+					model: ArtworkInstance,
+					as: "artwork",
+					include: [
+						{
+							model: ArtistInstance,
+							as: "artist",
+							// attributes: ["id", "firstName", "lastName"],
+						},
+						{
+							model: BidInstance,
+							as: "bid",
+							order: [[ "bidTime", "DESC" ]],
+							include: [
+								{
+									model: UserInstance,
+									as: "user",
+								},
+							],
+							
+						},
+					],
+				},
+			],
+		});
+		if (endedAuct.length > 0) {
+			return res.status(201).json({ msg: "Ended Auction fetched successfully", data: endedAuct});
+		} else {
+			return res.status(404).json({ msg: "No ongoing auctions found"});
+		}
+	} catch (err) {
+		console.log(err);
+		throw new Error("Internal Server Error");
+	}
+};
+
 
 
 // End point to get artwork details

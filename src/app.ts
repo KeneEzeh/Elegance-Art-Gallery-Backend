@@ -19,6 +19,7 @@ import cron from "node-cron";
 import deliveryServices from "./route/deliveryService";
 import artistRouter from "./route/artist";
 import paymentRouter from "./route/payment";
+import notifyRouter from "./route/notify";
 
 const app = express();
 
@@ -57,6 +58,7 @@ app.use("/delivery", deliveryServices);
 app.use("/auction", auctionRouter);
 app.use("/artist", artistRouter);
 
+app.use("/notify", notifyRouter);
 app.use("/payment", paymentRouter);
 
 cron.schedule("* * * * *", updateAuctionStatus);

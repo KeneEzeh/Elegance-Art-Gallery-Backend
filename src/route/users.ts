@@ -1,5 +1,5 @@
 import express from "express";
-import { loginUser } from "../controller/UserLogin";
+import { loginUser, logoutUser } from "../controller/UserLogin";
 import {
   Register,
   forgetPassword,
@@ -26,6 +26,7 @@ const router = express.Router();
 // Login User
 
 router.post('/login', loginUser)
+router.post('/logout', logoutUser)
 
 /* User's endpoint */
 router.post("/register", Register);
@@ -57,5 +58,7 @@ router.get("/get-notifications", getNotificationForUser)
 // get all user orders
 router.get('/get-all-user-orders/:token', userOrderAuth, getAllUserOrders )
 router.get('/get-one-user-order/:id', getOneUserOrder)
+
+router.get('/notify-user',);
 
 export default router;

@@ -137,16 +137,16 @@ export const updateArtist = async (req : Request, res : Response) => {
     }
 
     const decodedToken = jwt.verify(token, jwtSecret);
-
     if (!decodedToken) {
       return res.status(401).json({
         error: "Invalid or expired token",
       });
     }
-
+    
     const artistId = decodedToken as unknown as { [key: string]: string };
     const artistInfo = await ArtistInstance.findOne({ where: { id: artistId.id } });
-
+    
+    console.log(artistInfo)
     if (!artistInfo) {
       return res.status(404).json({ Error: "Artist profile not found" });
     } else {

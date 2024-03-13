@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from "uuid";
 import { sendNotification } from "./auctionController";
 import { RecipientType } from "../model/notify";
 import AuctionInstance from "../model/auctionModel";
+import { all } from "axios";
 
 interface User {
 	id: string;
@@ -93,6 +94,7 @@ export const getOneArt = async (req: Request, res: Response) => {
 export const artworksOnSale = async (req: Request, res: Response) => {
 	try {
 		const allArtworks = await ArtworkInstance.findAndCountAll({
+			where: { artClass: "Sale" },
 			include: [
 				{
 					model: ArtistInstance,
@@ -101,12 +103,12 @@ export const artworksOnSale = async (req: Request, res: Response) => {
 			],
 		});
 
-		const sales = allArtworks.rows.filter((art) => art._model.dataValues.artClass === "Sale");
+		// const sales = allArtworks.rows.filter((art) => art._model.dataValues.artClass === "Sale");
 
 		return res.status(200).json({
 			message: "Artworks Retrieved Successfully",
-			count: sales.length,
-			data: sales,
+			count: allArtworks.count,
+			data: allArtworks.rows,
 		});
 	} catch (error) {
 		console.error(error);
@@ -119,6 +121,7 @@ export const artworksOnSale = async (req: Request, res: Response) => {
 export const artworksOnAuction = async (req: Request, res: Response) => {
 	try {
 		const allArtworks = await ArtworkInstance.findAndCountAll({
+			where: { artClass: "Auction" },
 			include: [
 				{
 					model: ArtistInstance,
@@ -131,12 +134,12 @@ export const artworksOnAuction = async (req: Request, res: Response) => {
 			],
 		});
 
-		const auction = allArtworks.rows.filter((art) => art._model.dataValues.artClass === "Auction");
+		// const auction = allArtworks.rows.filter((art) => art._model.dataValues.artClass === "Auction");
 
 		return res.status(200).json({
 			message: "Artworks Retrieved Successfully",
-			count: auction.length,
-			data: auction,
+			count: allArtworks.count,
+			data: allArtworks.rows,
 		});
 	} catch (error) {
 		console.error(error);
