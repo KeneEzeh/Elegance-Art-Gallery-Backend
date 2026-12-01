@@ -29,10 +29,14 @@ export interface CartAttributes {
             allowNull: true,
             get() {
                 const artworksValue = this.getDataValue('artworks');
-                return artworksValue ? artworksValue.split(',') : [];
+                if (!artworksValue) {
+                  return [];
+                }
+                return String(artworksValue).split(',').filter(Boolean);
             },
-            set(value:string[]) {
-              this.setDataValue('artworks', value.join(','));
+            set(value: string | string[]) {
+              const stored = Array.isArray(value) ? value.join(',') : value;
+              this.setDataValue('artworks', stored);
             },
           },
 

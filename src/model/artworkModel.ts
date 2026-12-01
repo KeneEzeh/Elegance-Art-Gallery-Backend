@@ -32,11 +32,34 @@ export interface ArtworkAtributes {
 	description: string;
 	artistID: string;
 	soldOut: boolean;
+	editionSize: number;
+	remaining: number;
 	artClass: ArtClass;
 	imageUrl: string;
 	category: Category;
 	price: number;
 }
+
+export const normalizeEditionSize = (artClass: string, raw: unknown): number => {
+	if (artClass === ArtClass.AUCTION) {
+		return 1;
+	}
+	const size = Number(raw);
+	if (!Number.isFinite(size)) {
+		return 1;
+	}
+	return Math.min(500, Math.max(1, Math.floor(size)));
+};
+
+export const copiesLeft = (artwork: { remaining?: number; soldOut?: boolean; editionSize?: number }): number => {
+	if (typeof artwork.remaining === "number") {
+		return Math.max(0, artwork.remaining);
+	}
+	if (artwork.soldOut) {
+		return 0;
+	}
+	return artwork.editionSize ?? 1;
+};
 
 export class ArtworkInstance extends Model<ArtworkAtributes> {}
 
@@ -77,6 +100,18 @@ ArtworkInstance.init(
 			defaultValue: false,
 		},
 
+		editionSize: {
+			type: DataTypes.INTEGER,
+			allowNull: false,
+			defaultValue: 1,
+		},
+
+		remaining: {
+			type: DataTypes.INTEGER,
+			allowNull: false,
+			defaultValue: 1,
+		},
+
 		artClass: {
 			type: DataTypes.ENUM(...Object.values(ArtClass)),
 			allowNull: false,
@@ -99,6 +134,7 @@ ArtworkInstance.init(
 );
 
 AuctionInstance.belongsTo(ArtworkInstance, { foreignKey: "artworkId", as: "artwork", constraints: false });
+ArtworkInstance.hasOne(AuctionInstance, { foreignKey: "artworkId", as: "auction", constraints: false });
 
 ArtworkInstance.hasMany(BidInstance, { foreignKey: "artworkID", as: "bid", constraints: false });
 

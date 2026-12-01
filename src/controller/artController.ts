@@ -1,11 +1,13 @@
 import { Request, Response } from "express";
+import { Op, col, fn, literal, where as sqlWhere } from "sequelize";
 import { ArtistInstance } from "../model/artistModel";
-import { ArtworkAtributes, ArtworkInstance } from "../model/artworkModel";
+import { ArtworkAtributes, ArtworkInstance, Category, normalizeEditionSize } from "../model/artworkModel";
 import { v4 as uuidv4 } from "uuid";
 import { sendNotification } from "./auctionController";
 import { RecipientType } from "../model/notify";
 import AuctionInstance from "../model/auctionModel";
-import { all } from "axios";
+import sequelize from "../db";
+import { parseSearchPage, parseSearchQuery } from "../utils/searchQuery";
 
 interface User {
 	id: string;
@@ -15,13 +17,90 @@ export const CreateArt = async (req: Request, res: Response) => {
 		const uuid = uuidv4();
 
 		const { id } = req.user as { [key: string]: string };
+		const { editionSize: rawEdition, remaining: _remaining, soldOut: _soldOut, ...rest } = req.body;
+		const editionSize = normalizeEditionSize(rest.artClass, rawEdition);
 
-		const addArt = (await ArtworkInstance.create({ id: uuid, artistID: id, ...req.body })) as unknown as ArtworkAtributes;
+		const addArt = (await ArtworkInstance.create({
+			id: uuid,
+			artistID: id,
+			...rest,
+			editionSize,
+			remaining: editionSize,
+			soldOut: false,
+		})) as unknown as ArtworkAtributes;
 		await sendNotification(`${addArt.artName} was just added`, RecipientType.ALL);
 		return res.status(201).json({ msg: "Art created successfully" });
 	} catch (err) {
 		console.log(err);
 		return res.status(400).json({ err: "internal server error" });
+	}
+};
+
+export const searchArtworks = async (req: Request, res: Response) => {
+	try {
+		const parsed = parseSearchQuery(req.query.q);
+		if ("error" in parsed) {
+			return res.status(400).json({ error: parsed.error });
+		}
+
+		const { limit, offset } = parseSearchPage(req.query.limit, req.query.offset);
+		const { q, booleanQuery, likePrefix } = parsed;
+		const like = { [Op.like]: likePrefix };
+		const categoryHit = Object.values(Category).find((category) => category.toLowerCase() === q.toLowerCase());
+
+		const artworkAlias = ArtworkInstance.name;
+		const matches = {
+			[Op.or]: [
+				literal(
+					`MATCH(\`${artworkAlias}\`.\`artName\`, \`${artworkAlias}\`.\`description\`) AGAINST(${sequelize.escape(booleanQuery)} IN BOOLEAN MODE)`
+				),
+				literal(
+					`MATCH(\`artist\`.\`firstname\`, \`artist\`.\`surname\`) AGAINST(${sequelize.escape(booleanQuery)} IN BOOLEAN MODE)`
+				),
+				{ artName: like },
+				{ "$artist.firstname$": like },
+				{ "$artist.surname$": like },
+				sqlWhere(fn("CONCAT", col("artist.firstname"), " ", col("artist.surname")), like),
+				...(categoryHit ? [{ category: categoryHit }] : []),
+			],
+		};
+
+		const results = await ArtworkInstance.findAndCountAll({
+			where: matches,
+			include: [
+				{
+					model: ArtistInstance,
+					as: "artist",
+					required: false,
+					attributes: { exclude: ["password", "resetPasswordToken", "verificationToken", "otp", "otp_expiry"] },
+				},
+				{
+					model: AuctionInstance,
+					as: "auction",
+					required: false,
+					attributes: { exclude: ["bidders"] },
+				},
+			],
+			distinct: true,
+			subQuery: false,
+			limit,
+			offset,
+			order: [["createdAt", "DESC"]],
+		});
+
+		return res.status(200).json({
+			message: "Search completed",
+			query: q,
+			count: results.count,
+			limit,
+			offset,
+			data: results.rows,
+		});
+	} catch (error) {
+		console.error(error);
+		return res.status(500).json({
+			message: "Internal Server Error",
+		});
 	}
 };
 

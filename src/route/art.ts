@@ -1,11 +1,12 @@
 import express from "express";
-import { CreateArt, artworksOnAuction, artworksOnSale, deleteArt, getAllArtworks, getArtByArtist, getOneArt } from "../controller/artController";
+import { CreateArt, artworksOnAuction, artworksOnSale, deleteArt, getAllArtworks, getArtByArtist, getOneArt, searchArtworks } from "../controller/artController";
 import { artistAuth } from "../middlewares/artistAuth";
 import ArtistInstance from "../model/artistModel";
 
 const router = express.Router();
 
 router.post("/create-art", artistAuth, CreateArt);
+router.get("/search", searchArtworks);
 router.get("/getAll", getAllArtworks);
 router.get("/getOne/:id", getOneArt);
 

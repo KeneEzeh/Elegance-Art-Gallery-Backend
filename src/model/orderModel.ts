@@ -14,7 +14,11 @@ export interface Order{
     paymentReference:string;
     price:number;
     checkoutUrl:string;
-    isPaid:boolean
+    isPaid:boolean;
+    shippingAddressId?:string | null;
+    shippingAddress?:string | null;
+    shippingState?:string | null;
+    shippingZipcode?:string | null;
 }
 
 export enum ORDER_STATUS{
@@ -68,6 +72,22 @@ OrderInstance.init({
         type:DataTypes.BOOLEAN,
         allowNull:false,
         defaultValue:false
+    },
+    shippingAddressId:{
+        type:DataTypes.UUID,
+        allowNull:true,
+    },
+    shippingAddress:{
+        type:DataTypes.STRING,
+        allowNull:true,
+    },
+    shippingState:{
+        type:DataTypes.STRING,
+        allowNull:true,
+    },
+    shippingZipcode:{
+        type:DataTypes.STRING,
+        allowNull:true,
     }
 }, {
     sequelize:db,

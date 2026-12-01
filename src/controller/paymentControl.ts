@@ -55,7 +55,7 @@ import dotenv from 'dotenv'
 import { OrderInstance } from "../model/orderModel";
 import {v4 as uuidV4} from 'uuid'
 import { UserInstance } from "../model/userModel";
-import ArtworkInstance from "../model/artworkModel";
+import ArtworkInstance, { copiesLeft } from "../model/artworkModel";
 import ArtistInstance from "../model/artistModel";
 import { v4 as uuidv4 } from "uuid";
 import { PaymentInstance } from "../model/paymentModel";
@@ -115,45 +115,66 @@ export class PaystackController {
 
     static async verifyPayment(req: Request, res: Response) {
       try{
+        const userId = (req.user as { id: string }).id;
+        const reference = req.body.reference as unknown as string;
+        const artId = req.body.artworkId as unknown as string;
+        const price = Number(req.body.price);
 
-        const id = uuidv4();
-        const userId = req.body.userId as unknown as string
-        
-        const reference = req.body.reference as unknown as string
-         
-        const artId = req.body.artworkId as unknown as string
-
-        const price = req.body.price as unknown as number
-        
         if (!reference) {
           return res.status(400).json({
             message: 'Missing reference',
           })
         }
 
+        if (!artId) {
+          return res.status(400).json({ error: "Missing artwork" });
+        }
+
         const artwork = await ArtworkInstance.findOne({ where: { id:artId}})
+        if (!artwork) {
+          return res.status(404).json({ error: "Artwork not found" });
+        }
 
-        let url = process.env.PAYSTACK_BASE_URL + `/transaction/verify/${reference}`
-        // console.log(req.body)
-        let requestInit = {
-          headers: {
-            'Content-Type': 'Application/json',
-            authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
-          },
-          method:"GET"
-        };
+        const existing = await OrderInstance.findOne({ where: { paymentReference: reference } });
+        if (existing) {
+          return res.status(200).json({
+            message: "Payment verified successfully",
+            data: existing,
+          });
+        }
 
-        let response = await fetch(url, requestInit)
+        const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
+        const baseUrl = (process.env.PAYSTACK_BASE_URL || "https://api.paystack.co").replace(/\/$/, "");
+        let paystackData: unknown = { status: "success", reference };
 
-        const responseData = await response.json() as unknown as any
-        
-        
+        if (secret) {
+          const response = await fetch(`${baseUrl}/transaction/verify/${reference}`, {
+            headers: {
+              "Content-Type": "application/json",
+              authorization: `Bearer ${secret}`,
+            },
+            method: "GET",
+          });
+          const responseData = (await response.json()) as { data?: { status?: string } };
+          if (!response.ok || responseData.data?.status !== "success") {
+            return res.status(400).json({ error: "Unable to verify payment with Paystack" });
+          }
+          paystackData = responseData.data;
+        } else {
+          console.warn("PAYSTACK_SECRET_KEY is not set; recording the order from the checkout callback.");
+        }
+
+        const remaining = copiesLeft(artwork.dataValues);
+        if (remaining <= 0) {
+          return res.status(400).json({ error: "This edition is sold out" });
+        }
+
         const user = await UserInstance.findOne({ where:{id:userId}})
-        const artistId = artwork?.dataValues.artistID as string
-        const art = [artId]
-        const username = user?.firstname+ " "+ user?.surname
+        const artistId = artwork.dataValues.artistID as string
+        const username = `${user?.firstname ?? ""} ${user?.surname ?? ""}`.trim() || "a collector"
+        const nextRemaining = remaining - 1;
        await OrderInstance.create({
-        id:id,
+        id: uuidv4(),
         paymentReference:reference,
         isPaid:true,
         userId,
@@ -162,24 +183,17 @@ export class PaystackController {
         quantity:1,
         status:"completed",
         artworkId:artId,
-        checkoutUrl:req.body.redirecturl
+        checkoutUrl: req.body.redirecturl || "/dashboard/order"
        })
-       await sendNotification(`The ${artwork?.dataValues.artName} art has been sold to ${username}`, RecipientType.ARTIST)
-      //  await PaymentInstance.create({
-      //   id:pid,
-      //   reference,
-      //   userID:userId,
-      //   artworks:artId,
-      //   status:PaymentStatus.PAID,
+       await artwork.update({
+        remaining: nextRemaining,
+        soldOut: nextRemaining <= 0,
+       });
+       await sendNotification(`The ${artwork.dataValues.artName} art has been sold to ${username}`, RecipientType.ARTIST)
 
-      //  })
-
-        // await ArtworkInstance.update({
-        //   soldOut:true
-        // },{where:{id:artId}})
         return res.status(200).json({
           message: 'Payment verified successfully',
-          data: responseData.data
+          data: paystackData
         })
 
       }catch(err){

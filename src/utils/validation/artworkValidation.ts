@@ -24,6 +24,10 @@ export const ArtworkSchema = Joi.object({
 		"any.required": "Price is required",
 		"number.base": "Price must be a number",
 	}),
+	editionSize: Joi.number().integer().min(1).max(500).optional().messages({
+		"number.min": "Edition size must be at least 1 (a unique original)",
+		"number.max": "Edition size cannot exceed 500",
+	}),
 	imageUrl: Joi.string().uri().required().messages({
 		"any.required": "Image URL is required",
 		"string.uri": "Invalid Image URL",

@@ -16,6 +16,7 @@ import artRouter from "./route/art";
 import auctionRouter from "./route/auction";
 import { updateAuctionStatus } from "./controller/auctionController";
 import cron from "node-cron";
+import "./model/shippingAddressModel";
 import deliveryServices from "./route/deliveryService";
 import artistRouter from "./route/artist";
 import paymentRouter from "./route/payment";

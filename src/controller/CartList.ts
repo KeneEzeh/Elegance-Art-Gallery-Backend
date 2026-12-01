@@ -1,143 +1,111 @@
-import express, { Request, Response } from 'express';
-import { Op, Optional } from 'sequelize';
-import {CartAttributes, CartInstance} from '../model/cartModel';
+import { Request, Response } from "express";
+import { CartInstance, PaymentStatus } from "../model/cartModel";
 import { v4 as uuidv4 } from "uuid";
-import { ArtworkInstance } from '../model/artworkModel';
-import { UserInstance } from '../model/userModel';
+import { ArtworkInstance, copiesLeft } from "../model/artworkModel";
+import ArtistInstance from "../model/artistModel";
 
-
-export const addToCart =  async (req: Request, res: Response) => {
-  const id = req.params.id
-  try {
-
-    const uid = uuidv4();
-    const userID = await UserInstance.findOne({where: { id: id }})
-    const artworks = await ArtworkInstance.findOne ( {where: { id: id} }) //req.params.artworks;
-
-
-
-    // CREATING A NEW CART USING SEQUELIZE
-    const newCart = await CartInstance.create({
-      userID: req.body.userID,
-      artworks: req.body.artworks,
-      status: req.body.status,
-    } as Optional<CartAttributes, never>);
-
-    if (newCart) {
-      res.send({ success: 'Cart saved Successfully' });
-    } else {
-      res.send({ error: 'Error Saving Cart' });
-    }
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ error: 'Internal Server Error' });
-  }
+const getArtworkIds = (cart: CartInstance): string[] => {
+	const value = cart.get("artworks") as unknown;
+	if (Array.isArray(value)) {
+		return value.filter(Boolean);
+	}
+	if (typeof value === "string" && value.length > 0) {
+		return value.split(",").filter(Boolean);
+	}
+	return [];
 };
 
+const loadCartItems = async (ids: string[]) => {
+	if (ids.length === 0) {
+		return [];
+	}
 
-
-
-// FINDING ALL CARTS 
-export const getCart =  async (req: Request, res: Response) => {
-  try {
-    const carts = await CartInstance.findAll();
-    res.send(carts);
-    res.status(200)
-    console.log(carts)
-    if(!carts){
-    res.status(400).send({ error: 'Carts not yet created' });
-
-    }
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ error: 'Internal Server Error' });
-  }
+	return ArtworkInstance.findAll({
+		where: { id: ids },
+		include: [{ model: ArtistInstance, as: "artist" }],
+	});
 };
 
+const getUserId = (req: Request) => (req.user as { id: string }).id;
 
+export const getMyCart = async (req: Request, res: Response) => {
+	try {
+		const userID = getUserId(req);
+		const cart = await CartInstance.findOne({ where: { userID } });
+		if (!cart) {
+			return res.status(200).json({ message: "Cart is empty", data: [] });
+		}
 
-
-
-// DELETING A NEW CART FROM THE ADMIN-CART-PAGE
-export const deleteCart = async (req: Request, res: Response) => {
-  try {
-    const id = req.params.id;
-    const deleteCart = await CartInstance.destroy({ where: { id: id } });
-
-    if (deleteCart) {
-      res.send({ success: 'Cart Deleted Successfully' });
-    } else {
-      res.send({ error: 'Error Deleting Cart' });
-    }
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ error: 'Internal Server Error' });
-  }
+		const items = await loadCartItems(getArtworkIds(cart));
+		return res.status(200).json({ message: "Cart retrieved successfully", data: items });
+	} catch (error) {
+		console.error(error);
+		return res.status(500).json({ error: "Internal Server Error" });
+	}
 };
 
+export const addToCart = async (req: Request, res: Response) => {
+	try {
+		const userID = getUserId(req);
+		const artworkId = req.params.artworkId;
+		const artwork = await ArtworkInstance.findByPk(artworkId);
 
+		if (!artwork) {
+			return res.status(404).json({ error: "Artwork not found" });
+		}
 
+		if (copiesLeft(artwork.dataValues) <= 0) {
+			return res.status(400).json({ error: "This edition is sold out" });
+		}
 
-// FINDING A SINGLE CART AND POPULATING INFORMATION ON THE CART-DETAIL-PAGE
-export const getSingleCart =  async (req: Request, res: Response) => {
-  try {
-    const id = req.params.id;
+		if (artwork.dataValues.artClass === "Auction") {
+			return res.status(400).json({ error: "Auction artworks cannot be added to cart" });
+		}
 
-    const cart = await CartInstance.findByPk(id);
+		let cart = await CartInstance.findOne({ where: { userID } });
+		if (!cart) {
+			cart = await CartInstance.create({
+				id: uuidv4(),
+				userID,
+				artworks: artworkId,
+				status: PaymentStatus.PENDING,
+			});
+		} else {
+			const ids = getArtworkIds(cart);
+			if (ids.includes(artworkId)) {
+				return res.status(409).json({ error: "Art already in cart" });
+			}
+			ids.push(artworkId);
+			cart.set("artworks", ids.join(","));
+			await cart.save();
+		}
 
-    if (!cart) {
-      res.send({ error: 'The Cart was not found' });
-      return;
-    }
-
-    res.send(cart);
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ error: 'Internal Server Error' });
-  }
+		const items = await loadCartItems(getArtworkIds(cart));
+		return res.status(201).json({ message: "Art added to cart", data: items });
+	} catch (error) {
+		console.error(error);
+		return res.status(500).json({ error: "Internal Server Error" });
+	}
 };
 
+export const removeFromCart = async (req: Request, res: Response) => {
+	try {
+		const userID = getUserId(req);
+		const artworkId = req.params.artworkId;
+		const cart = await CartInstance.findOne({ where: { userID } });
 
+		if (!cart) {
+			return res.status(404).json({ error: "Cart not found" });
+		}
 
-// UPDATE A SINGLE CART STATUS
-export const updateSingleCart = async (req: Request, res: Response) => {
-  try {
-    const id = req.params.id;
+		const ids = getArtworkIds(cart).filter((id) => id !== artworkId);
+		cart.set("artworks", ids.join(","));
+		await cart.save();
 
-    const cart = await CartInstance.findByPk(id);
-
-    if (!cart) {
-      res.send({ error: 'The Cart was not found' });
-      return;
-    }
-
-    cart.dataValues.status = req.body.status || cart.dataValues.status;
-
-    const updatedCart = await cart.save();
-
-    if (updatedCart) {
-      res.send({ success: 'Cart updated Successfully' });
-    } else {
-      res.send({ error: 'Error updating Cart.' });
-    }
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ error: 'Internal Server Error' });
-  }
-};
-
-
-
-
-// UPDATING THE CART HISTORY PAGE
-export const cartHistory = async (req: Request, res: Response) => {
-  try {
-    const id = req.params.id;
-    const carts = await CartInstance.findAll({ where: { userID: id } });
-
-    res.send(carts);
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ error: 'Internal Server Error' });
-  }
+		const items = await loadCartItems(ids);
+		return res.status(200).json({ message: "Art removed from cart", data: items });
+	} catch (error) {
+		console.error(error);
+		return res.status(500).json({ error: "Internal Server Error" });
+	}
 };
