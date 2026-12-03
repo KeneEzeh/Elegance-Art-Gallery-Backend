@@ -32,7 +32,13 @@ sequelize
 		});
 	})
 	.catch((error) => {
+		const message = error instanceof Error ? error.message : String(error);
 		console.error("Failed to connect to MySQL. Check DB_USER, DB_PASSWORD, DB_NAME, DB_HOST, and DB_PORT.");
-		console.error(error.message);
+		console.error(message);
+		if (message.includes("CREATE command denied")) {
+			console.error(
+				"The login works, but this user cannot CREATE tables in the current database. In the TiDB SQL Editor run: CREATE DATABASE IF NOT EXISTS elegance_gallery; then set DB_NAME=elegance_gallery on Render and redeploy."
+			);
+		}
 		process.exit(1);
 	});
