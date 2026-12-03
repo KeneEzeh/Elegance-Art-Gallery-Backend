@@ -24,7 +24,7 @@ if (isGoogleConfigured()) {
 			{
 				clientID: process.env.GOOGLE_CLIENT_ID as string,
 				clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
-				callbackURL: process.env.GOOGLE_CALLBACK_URL || "https://eag-vkis.onrender.com/google/callback",
+				callbackURL: process.env.GOOGLE_CALLBACK_URL as string,
 				passReqToCallback: true,
 			},
 
@@ -72,7 +72,7 @@ if (isGoogleConfigured()) {
 		)
 	);
 } else {
-	console.warn("Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env to enable it.");
+	console.warn("Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to enable it.");
 }
 
 passport.deserializeUser((user: Express.User, done) => {

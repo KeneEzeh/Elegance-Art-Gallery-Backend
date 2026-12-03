@@ -4,14 +4,22 @@ import app from "../app";
 import sequelize from "../db";
 
 const server = createServer(app);
-const port = process.env.PORT ?? 5001;
+const port = Number(process.env.PORT) || 5001;
+const host = "0.0.0.0";
 
-const required = ["DB_NAME", "DB_USER", "DB_HOST", "DB_PORT"] as const;
+const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
+const required = hasDatabaseUrl ? [] : (["DB_NAME", "DB_USER", "DB_HOST", "DB_PORT"] as const);
 const missing = required.filter((key) => !process.env[key]?.trim());
 if (missing.length > 0) {
 	console.error(
-		`Missing database settings in .env: ${missing.join(", ")}. Copy .env.example to .env and fill in your MySQL credentials.`
+		`Missing database settings: ${missing.join(", ")}. Set them in the host Environment (Render dashboard), or set DATABASE_URL.`
 	);
+	process.exit(1);
+}
+
+const sessionSecret = process.env.PASSPORT_SECRET?.trim() || process.env.JWT_SECRET?.trim();
+if (!sessionSecret) {
+	console.error("Missing JWT_SECRET or PASSPORT_SECRET in the host environment.");
 	process.exit(1);
 }
 
@@ -19,13 +27,12 @@ sequelize
 	.sync()
 	.then(() => {
 		console.log("Connected to MySql");
+		server.listen(port, host, () => {
+			console.log(`Server running on ${host}:${port}`);
+		});
 	})
 	.catch((error) => {
-		console.error("Failed to connect to MySQL. Check DB_USER, DB_PASSWORD, DB_NAME, and that MySQL is running.");
+		console.error("Failed to connect to MySQL. Check DB_USER, DB_PASSWORD, DB_NAME, DB_HOST, and DB_PORT.");
 		console.error(error.message);
 		process.exit(1);
 	});
-
-server.listen(port, () => {
-	console.log(`Server running on port: ${port} `);
-});

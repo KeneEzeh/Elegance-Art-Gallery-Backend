@@ -24,20 +24,31 @@ import notifyRouter from "./route/notify";
 
 const app = express();
 
+const frontendUrl = process.env.FRONTEND_URL?.trim();
+const sessionSecret = process.env.PASSPORT_SECRET?.trim() || process.env.JWT_SECRET?.trim() || "dev-session-secret";
+
 app.use(logger("dev"));
-app.use(cors());
+app.use(
+	cors({
+		origin: frontendUrl || true,
+		credentials: true,
+	})
+);
 app.use(helmet());
 app.use(cookieParser());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+app.get("/health", (_req, res) => {
+	res.status(200).json({ ok: true });
+});
 
 app.use(
 	session({
-		secret: process.env.PASSPORT_SECRET as string,
+		secret: sessionSecret,
 		resave: false,
 		saveUninitialized: true,
-		cookie: { secure: false },
+		cookie: { secure: process.env.NODE_ENV === "production" },
 	})
 );
 
