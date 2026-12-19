@@ -67,7 +67,9 @@ export const loginSchema = Joi.object({
 		"string.empty": "Email is required",
 		"string.email": "Invalid email format",
 	}),
-	password: passwordSchema,
+	password: Joi.string().required().messages({
+		"string.empty": "Password is required",
+	}),
 });
 export const resetPasswordSchema = Joi.object({
 	password: passwordSchema,

@@ -1,207 +1,286 @@
-// import { PaymentAttributes, PaymentInstance } from "../model/paymentModel";
-// import { Request, Response } from "express";
-// import axios from "axios";
-// import { UserInstance } from "../model/userModel";
-// import { User } from "../model/userModel";
-
-
-// export const createPayment = async (args: PaymentAttributes) => {
-//     const paystackVerifyUrl = `https://api.paystack.co/transaction/verify/${args.reference}`;
-//     const headers = {
-//       Authorization: `Bearer ${process.env.API_KEY}`,
-//     };
-  
-//     try {
-//       const verify = await axios.get(paystackVerifyUrl, { headers });
-//       return verify.data;
-//     } catch (error) {
-//       return error;
-//     }
-//   };
-
-
-// export const getAllPayments = async (req: Request, res: Response) => {
-//     try {
-//         const all = await PaymentInstance.findAll({
-//             //include: [{model: User, as: "user"}]
-//           });
-
-//         return res.status(200).json({
-//             message: "You have all your payments",
-//             all,
-//         });
-//     } catch (error) {
-//         res.status(500).json(error);
-//     }
-// };
-
-
-// export const getOneUserPayment = async (req: Request, res: Response) => {
-//     try {
-//       const one = await PaymentInstance.findByPk(req.params.id);
-//       return res.status(200).json({
-//         message: "You have your payment",
-//         one,
-//       });
-//     } catch (error) {
-//       res.status(500).json(error);
-//     }
-//   };
-
-  
-
+import { randomUUID } from "crypto";
 import { Request, Response } from "express";
-import dotenv from 'dotenv'
+import { Transaction } from "sequelize";
+import sequelize from "../db";
 import { OrderInstance } from "../model/orderModel";
-import {v4 as uuidV4} from 'uuid'
 import { UserInstance } from "../model/userModel";
-import ArtworkInstance, { copiesLeft } from "../model/artworkModel";
-import ArtistInstance from "../model/artistModel";
-import { v4 as uuidv4 } from "uuid";
+import ArtworkInstance from "../model/artworkModel";
 import { PaymentInstance } from "../model/paymentModel";
 import { PaymentStatus } from "../model/cartModel";
+import { v4 as uuidv4 } from "uuid";
 import { sendNotification } from "./auctionController";
 import { RecipientType } from "../model/notify";
-dotenv.config()
+import {
+	PAYMENT_ERRORS,
+	getPaystackBaseUrl,
+	getPaystackSecret,
+	verifyPaystackTransaction,
+} from "../utils/paystackVerification";
+import { createBuyerPaymentIntent } from "../utils/paymentIntent";
+import {
+	CreatedOrderRecord,
+	PaymentDbTransaction,
+	completeIntentPayment,
+} from "../utils/completeIntentPayment";
+
+const asSequelizeTransaction = (transaction?: PaymentDbTransaction): Transaction | undefined =>
+	transaction ? (transaction as Transaction) : undefined;
+
+const rowLock = (transaction?: Transaction) =>
+	transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {};
 
 export class PaystackController {
+	static async initializePayment(paymentData: any) {
+		let errorMessage;
+		try {
+			const { amount, email, callbackUrl, name } = paymentData;
 
-    static async initializePayment(paymentData:any) {
-      let errorMessage;
-        try{
-            const { amount, email, callbackUrl, name } = paymentData;
+			const paymentDetails: any = {
+				amount,
+				email,
+				callback_url: callbackUrl,
+				metadata: {
+					amount,
+					email,
+					name,
+				},
+			};
 
-            const paymentDetails: any = {
-                amount,
-                email,
-                callback_url: callbackUrl,
-                metadata: {
-                  amount,
-                  email,
-                  name,
-                },
-              };
+			let url = process.env.PAYSTACK_BASE_URL + "/transaction/initialize";
 
-              
-            let url = process.env.PAYSTACK_BASE_URL + '/transaction/initialize'
+			let requestInit = {
+				body: JSON.stringify(paymentDetails),
+				headers: {
+					"Content-Type": "Application/json",
+					authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
+				},
+				method: "POST",
+			};
 
-            let requestInit = {
-                body: JSON.stringify(paymentDetails),
-                headers: {
-                  'Content-Type': 'Application/json',
-                  authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
-                },
-                method:"POST"
-              };
+			let response = await fetch(url, requestInit);
 
-            let response = await fetch(url, requestInit)
-            console.log('res', response)
+			if (!response.ok) {
+				errorMessage = await response.text();
+			}
+			const responseData = (await response.json()) as unknown as any;
 
-            if (!response.ok) {
-                errorMessage = await response.text();
-              }
-        // Get the data returned by paystack
-        const responseData = await response.json() as unknown as any
+			return { errorMessage, checkout_url: responseData.data.authorization_url };
+		} catch (err) {
+			console.error("Paystack initializePayment failed", {
+				reason: err instanceof Error ? err.message : "unknown",
+			});
+			return err;
+		}
+	}
 
-        console.log(responseData.data.authorization_url)
+	static async createIntent(req: Request, res: Response) {
+		try {
+			const authUser = req.user as { id?: string; role?: string } | undefined;
+			const userId = authUser?.id;
+			if (!userId) {
+				return res.status(401).json({ error: "Kindly login or sign up" });
+			}
 
-        return {errorMessage, checkout_url: responseData.data.authorization_url}
-        
-        }catch(err){
-            console.log(err)
-            return err
-        }
-    }
+			const artworkId = typeof req.body?.artworkId === "string" ? req.body.artworkId.trim() : "";
+			const result = await createBuyerPaymentIntent({
+				buyerId: userId,
+				buyerRole: authUser.role,
+				artworkId,
+				loadArtwork: async (id) => {
+					const artwork = await ArtworkInstance.findOne({ where: { id } });
+					return artwork ? artwork.dataValues : null;
+				},
+				loadBuyer: async (id) => {
+					const buyer = await UserInstance.findOne({ where: { id } });
+					return buyer ? { email: buyer.dataValues.email } : null;
+				},
+				findPendingIntent: async (buyerId, artId) => {
+					const existing = await PaymentInstance.findOne({
+						where: {
+							userID: buyerId,
+							status: PaymentStatus.PENDING,
+							artworks: artId,
+						},
+						order: [["createdAt", "DESC"]],
+					});
+					if (!existing) {
+						return null;
+					}
+					return {
+						reference: existing.getDataValue("reference"),
+						status: existing.getDataValue("status"),
+						createdAt: existing.get("createdAt"),
+						userID: existing.getDataValue("userID"),
+						artworks: existing.get("artworks"),
+					};
+				},
+				createIntent: async (record) => {
+					const created = await PaymentInstance.create({
+						id: record.id,
+						userID: record.userID,
+						artworks: record.artworks as unknown as string,
+						status: record.status,
+						reference: record.reference,
+					});
+					return {
+						reference: created.getDataValue("reference"),
+						status: created.getDataValue("status"),
+						createdAt: created.get("createdAt"),
+						userID: created.getDataValue("userID"),
+						artworks: created.get("artworks"),
+					};
+				},
+				newIds: () => ({ id: randomUUID(), reference: randomUUID() }),
+			});
 
-    static async verifyPayment(req: Request, res: Response) {
-      try{
-        const userId = (req.user as { id: string }).id;
-        const reference = req.body.reference as unknown as string;
-        const artId = req.body.artworkId as unknown as string;
-        const price = Number(req.body.price);
+			if (!result.ok) {
+				return res.status(result.status).json({ error: result.error });
+			}
+			return res.status(200).json(result.body);
+		} catch (err) {
+			console.error("Payment intent creation failed", {
+				reason: err instanceof Error ? err.message : "unknown",
+			});
+			return res.status(500).json({
+				error: "Internal server error",
+			});
+		}
+	}
 
-        if (!reference) {
-          return res.status(400).json({
-            message: 'Missing reference',
-          })
-        }
+	static async verifyPayment(req: Request, res: Response) {
+		try {
+			const authUser = req.user as { id?: string; role?: string } | undefined;
+			const userId = authUser?.id;
+			if (!userId) {
+				return res.status(401).json({ error: "Kindly login or sign up" });
+			}
 
-        if (!artId) {
-          return res.status(400).json({ error: "Missing artwork" });
-        }
+			const reference = typeof req.body?.reference === "string" ? req.body.reference.trim() : "";
+			const clientArtworkId =
+				typeof req.body?.artworkId === "string" ? req.body.artworkId.trim() : "";
+			const checkoutUrl =
+				typeof req.body?.redirecturl === "string" && req.body.redirecturl.trim()
+					? req.body.redirecturl.trim()
+					: "/dashboard/order";
 
-        const artwork = await ArtworkInstance.findOne({ where: { id:artId}})
-        if (!artwork) {
-          return res.status(404).json({ error: "Artwork not found" });
-        }
+			const secret = getPaystackSecret();
+			if (!secret) {
+				console.error("PAYSTACK_SECRET_KEY is not configured; refusing to create an order");
+				return res.status(503).json({ error: PAYMENT_ERRORS.missingSecret });
+			}
 
-        const existing = await OrderInstance.findOne({ where: { paymentReference: reference } });
-        if (existing) {
-          return res.status(200).json({
-            message: "Payment verified successfully",
-            data: existing,
-          });
-        }
+			const result = await completeIntentPayment({
+				requesterId: userId,
+				requesterRole: authUser.role,
+				submittedReference: reference,
+				clientArtworkId: clientArtworkId || undefined,
+				checkoutUrl,
+				verifyPaystack: (paystackReference) =>
+					verifyPaystackTransaction({
+						secret,
+						baseUrl: getPaystackBaseUrl(),
+						reference: paystackReference,
+					}),
+				runInTransaction: (work) => sequelize.transaction((t) => work(t)),
+				findIntentByReference: async (paystackReference, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					const intent = await PaymentInstance.findOne({
+						where: { reference: paystackReference },
+						...rowLock(tx),
+					});
+					if (!intent) {
+						return null;
+					}
+					return {
+						reference: intent.getDataValue("reference"),
+						status: intent.getDataValue("status"),
+						userID: intent.getDataValue("userID"),
+						artworks: intent.get("artworks"),
+					};
+				},
+				findOrderByReference: async (paystackReference, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					const order = await OrderInstance.findOne({
+						where: { paymentReference: paystackReference },
+						transaction: tx,
+					});
+					return order ? (order.dataValues as CreatedOrderRecord) : null;
+				},
+				loadArtwork: async (artworkId, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					const artwork = await ArtworkInstance.findOne({
+						where: { id: artworkId },
+						...rowLock(tx),
+					});
+					return artwork ? artwork.dataValues : null;
+				},
+				loadBuyer: async (buyerId, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					const buyer = await UserInstance.findOne({
+						where: { id: buyerId },
+						transaction: tx,
+					});
+					return buyer
+						? {
+								email: buyer.dataValues.email,
+								firstname: buyer.dataValues.firstname,
+								surname: buyer.dataValues.surname,
+						  }
+						: null;
+				},
+				createOrder: async (order, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					const created = await OrderInstance.create(
+						{
+							id: order.id,
+							paymentReference: order.paymentReference,
+							isPaid: order.isPaid,
+							userId: order.userId,
+							artistId: order.artistId,
+							price: order.price,
+							quantity: order.quantity,
+							status: order.status,
+							artworkId: order.artworkId,
+							checkoutUrl: order.checkoutUrl,
+						},
+						{ transaction: tx }
+					);
+					return created.dataValues as CreatedOrderRecord;
+				},
+				markIntentPaid: async (paystackReference, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					await PaymentInstance.update(
+						{ status: PaymentStatus.PAID },
+						{ where: { reference: paystackReference }, transaction: tx }
+					);
+				},
+				updateArtworkStock: async (artworkId, remaining, soldOut, transaction) => {
+					const tx = asSequelizeTransaction(transaction);
+					const [affected] = await ArtworkInstance.update(
+						{ remaining, soldOut },
+						{ where: { id: artworkId }, transaction: tx }
+					);
+					if (affected < 1) {
+						throw new Error("Artwork stock was not updated");
+					}
+				},
+				notifyArtist: async (message) => {
+					await sendNotification(message, RecipientType.ARTIST);
+				},
+				newOrderId: () => uuidv4(),
+			});
 
-        const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
-        const baseUrl = (process.env.PAYSTACK_BASE_URL || "https://api.paystack.co").replace(/\/$/, "");
-        let paystackData: unknown = { status: "success", reference };
-
-        if (secret) {
-          const response = await fetch(`${baseUrl}/transaction/verify/${reference}`, {
-            headers: {
-              "Content-Type": "application/json",
-              authorization: `Bearer ${secret}`,
-            },
-            method: "GET",
-          });
-          const responseData = (await response.json()) as { data?: { status?: string } };
-          if (!response.ok || responseData.data?.status !== "success") {
-            return res.status(400).json({ error: "Unable to verify payment with Paystack" });
-          }
-          paystackData = responseData.data;
-        } else {
-          console.warn("PAYSTACK_SECRET_KEY is not set; recording the order from the checkout callback.");
-        }
-
-        const remaining = copiesLeft(artwork.dataValues);
-        if (remaining <= 0) {
-          return res.status(400).json({ error: "This edition is sold out" });
-        }
-
-        const user = await UserInstance.findOne({ where:{id:userId}})
-        const artistId = artwork.dataValues.artistID as string
-        const username = `${user?.firstname ?? ""} ${user?.surname ?? ""}`.trim() || "a collector"
-        const nextRemaining = remaining - 1;
-       await OrderInstance.create({
-        id: uuidv4(),
-        paymentReference:reference,
-        isPaid:true,
-        userId,
-        artistId,
-        price,
-        quantity:1,
-        status:"completed",
-        artworkId:artId,
-        checkoutUrl: req.body.redirecturl || "/dashboard/order"
-       })
-       await artwork.update({
-        remaining: nextRemaining,
-        soldOut: nextRemaining <= 0,
-       });
-       await sendNotification(`The ${artwork.dataValues.artName} art has been sold to ${username}`, RecipientType.ARTIST)
-
-        return res.status(200).json({
-          message: 'Payment verified successfully',
-          data: paystackData
-        })
-
-      }catch(err){
-        console.log(err)
-        return res.status(500).json({
-          err
-        })
-       }
-    }
-
-  }
+			if (!result.ok) {
+				return res.status(result.status).json({ error: result.error });
+			}
+			return res.status(200).json(result.body);
+		} catch (err) {
+			console.error("Payment verification failed", {
+				reason: err instanceof Error ? err.message : "unknown",
+			});
+			return res.status(500).json({
+				error: "Internal server error",
+			});
+		}
+	}
+}

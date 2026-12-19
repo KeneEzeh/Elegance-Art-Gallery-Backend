@@ -16,7 +16,7 @@ export const loginUser = async (req: Request, res: Response) => {
 		const iduuid = UUIDV4();
 		const valid = loginSchema.validate(req.body, option);
 		if (valid.error) {
-			res.status(400).json({ error: valid.error.details[0].message });
+			return res.status(400).json({ error: valid.error.details[0].message });
 		}
 		const user = (await UserInstance.findOne({
 			where: { email: email },
@@ -35,13 +35,12 @@ export const loginUser = async (req: Request, res: Response) => {
 				const validPassword = await bcrypt.compare(password, artist.password);
 
 				if (!validPassword) {
-					res.status(404).json({ error: "Invalid email/password" });
+					return res.status(404).json({ error: "Invalid email/password" });
 				}
 				if (artist.active) {
 					const { id } = artist;
 
 					const token = jwt.sign({ id }, jwtsecret, { expiresIn: "2d" });
-					console.log(token);
 					res.cookie("token", token, {
 						httpOnly: true,
 						maxAge: 2 * 24 * 60 * 1000,
@@ -89,7 +88,12 @@ export const loginUser = async (req: Request, res: Response) => {
 			});
 		}
 	} catch (error) {
-		console.log(error);
+		console.error("Login failed", {
+			reason: error instanceof Error ? error.message : "unknown",
+		});
+		if (!res.headersSent) {
+			return res.status(500).json({ error: "Internal server error" });
+		}
 	}
 };
 

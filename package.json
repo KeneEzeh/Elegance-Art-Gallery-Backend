@@ -10,7 +10,8 @@
 		"build": "tsc",
 		"postinstall": "tsc",
 		"start": "node dist/bin/server.js",
-		"compile": "tsc"
+		"compile": "tsc",
+		"test": "node --require ts-node/register --test src/utils/paystackVerification.test.ts src/utils/paymentIntent.test.ts src/utils/completeIntentPayment.test.ts"
 	},
 	"devDependencies": {
 		"@types/bcrypt": "^5.0.1",

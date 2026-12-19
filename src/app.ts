@@ -24,13 +24,24 @@ import notifyRouter from "./route/notify";
 
 const app = express();
 
-const frontendUrl = process.env.FRONTEND_URL?.trim();
+const allowedOrigins = [process.env.FRONTEND_URL, process.env.FRONTEND_URLS]
+	.flatMap((value) => (value ?? "").split(","))
+	.map((origin) => origin.trim().replace(/\/$/, ""))
+	.filter(Boolean);
+
 const sessionSecret = process.env.PASSPORT_SECRET?.trim() || process.env.JWT_SECRET?.trim() || "dev-session-secret";
 
 app.use(logger("dev"));
 app.use(
 	cors({
-		origin: frontendUrl || true,
+		origin: (origin, callback) => {
+			if (!origin || allowedOrigins.length === 0) {
+				callback(null, true);
+				return;
+			}
+			const requestOrigin = origin.replace(/\/$/, "");
+			callback(null, allowedOrigins.includes(requestOrigin));
+		},
 		credentials: true,
 	})
 );

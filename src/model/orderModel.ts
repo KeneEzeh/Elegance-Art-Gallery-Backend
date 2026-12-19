@@ -58,7 +58,8 @@ OrderInstance.init({
     },
     paymentReference:{
         type:DataTypes.STRING,
-        allowNull:false
+        allowNull:false,
+        unique: "order_paymentReference_unique"
     },
     price:{
         type:DataTypes.INTEGER,
